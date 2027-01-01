@@ -19,6 +19,9 @@ canvas{width:100%;height:260px;display:block;margin-top:14px}
 <div id="price">Loading…</div>
 <div id="status" class="soft"></div>
 <p><label>Underdog line to beat: <input id="line" inputmode="decimal" placeholder="type it here" style="font:inherit;width:9em;padding:6px"></label></p>
+<p><label>Payout if you win (optional): <input id="pay" inputmode="decimal" placeholder="1.8" style="font:inherit;width:5em;padding:6px"></label></p>
+<p>I bought: <button data-s="over">Over</button> <button data-s="under">Under</button> <button data-s="">Nothing</button> <b id="held">Nothing</b></p>
+<div id="alert" role="alert" style="font-size:1.8rem;font-weight:800;color:var(--down)"></div>
 <div id="call">Loading history…</div>
 <div id="detail"></div>
 <canvas id="chart"></canvas>
@@ -28,7 +31,7 @@ canvas{width:100%;height:260px;display:block;margin-top:14px}
 <script>
 const API='https://api.exchange.coinbase.com/products/BTC-USD/';
 const $=id=>document.getElementById(id);
-let ones=[],price=0,updated=0,win=0,locked=null,wins=0,total=0,loadedAt=0,busy=false;
+let side='',ticks=[],ones=[],price=0,updated=0,win=0,locked=null,wins=0,total=0,loadedAt=0,busy=false;
 const get=async p=>{const r=await fetch(API+p,{signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error(r.status);return r.json()};
 
 async function history(){
@@ -41,6 +44,7 @@ async function history(){
 }
 function take(p){
   price=p;updated=Date.now();
+  ticks.push([updated,p]);while(ticks[0][0]<updated-30000)ticks.shift();
   if(!ones.length)return;
   const m=Math.floor(updated/60000)*60,last=ones[ones.length-1];
   if(last.t<m)ones.push({t:m,o:p,h:p,l:p,c:p});
@@ -73,7 +77,7 @@ function render(){
     $('status').textContent=age>8?'Price is '+age+' seconds old':'Live';
   }
   const now=Date.now()/1000,start=Math.floor(now/300)*300,left=start+300-now;
-  if(start!==win){score();win=start;$('line').value=''}
+  if(start!==win){score();win=start;$('line').value='';hold('')}
   if(!price||ones.length<31)return;
   const closes=ones.slice(-60).map(c=>c.c),d=closes.slice(-31);
   const moves=d.slice(1).map((c,i)=>c-d[i]);
@@ -84,7 +88,8 @@ function render(){
   const stale=Date.now()-updated>8000||Date.now()-loadedAt>90000;
   if(!line||stale){
     $('call').textContent=stale?'No call, data is old':'Type your line';
-    $('call').style.color='';$('detail').textContent='';return;
+    $('call').style.color='';$('detail').textContent='';
+    $('alert').textContent=side?'Can’t check your pick. Look at Underdog.':'';return;
   }
   const last=moves.slice(-14);
   const gain=last.reduce((s,m)=>s+Math.max(m,0),0),all=last.reduce((s,m)=>s+Math.abs(m),0)||1;
@@ -94,9 +99,13 @@ function render(){
   const rev=rsi>70?-1:rsi<30?1:0;
   const nudge=(.05*trend+.05*mom+.05*rev)*Math.sqrt(left/300);
   const up=cdf((price-line)/(sd*Math.sqrt(Math.max(left,2)/60))+nudge);
-  const over=up>=.5,chance=Math.round((over?up:1-up)*100),close=chance<55;
-  $('call').textContent=(over?'▲ Over ':'▼ Under ')+chance+'%'+(close?' (coin flip)':'');
-  $('call').style.color=close?'':over?'var(--up)':'var(--down)';
+  const over=up>=.5,chance=Math.round((over?up:1-up)*100);
+  const pay=parseFloat($('pay').value),need=pay>1?Math.ceil(100/pay)+5:60;
+  const skip=chance<need||left<20;
+  $('call').textContent=skip?'Skip. Don’t buy ('+(over?'over ':'under ')+chance+'%)':(over?'▲ Buy Over ':'▼ Buy Under ')+chance+'%';
+  const mine=side==='over'?up:1-up,against=(price-ticks[0][1])*(side==='over'?-1:1);
+  $('alert').textContent=!side?'':mine<.45?'Cash out now':against>sd*.7&&mine<.7?'Cash out: price is turning against you':'';
+  $('call').style.color=skip?'':over?'var(--up)':'var(--down)';
   $('detail').textContent='Line $'+line.toFixed(2)+'. Gap '+(price>=line?'+':'−')+'$'+Math.abs(price-line).toFixed(2)+'. Ends in '+Math.floor(left/60)+':'+String(Math.floor(left%60)).padStart(2,'0')+'.';
   $('signals').textContent='Trend '+(trend>0?'up':'down')+', 3-minute momentum '+(mom>0?'up':'down')+', RSI '+Math.round(rsi)+', typical 1-minute swing $'+sd.toFixed(0)+'.';
   if(left<=240&&left>180&&(!locked||locked.t!==start))locked={t:start,over,line};
@@ -126,6 +135,8 @@ function draw(line){
   g.strokeStyle=css('--soft');g.setLineDash([5,4]);
   g.beginPath();g.moveTo(0,y(line));g.lineTo(w,y(line));g.stroke();
 }
+function hold(v){side=v;$('held').textContent=v?v[0].toUpperCase()+v.slice(1):'Nothing';$('alert').textContent=''}
+document.querySelectorAll('button[data-s]').forEach(b=>{b.style.cssText='font:inherit;padding:8px 14px';b.onclick=()=>{hold(b.dataset.s);render()}});
 history();stream();
 setInterval(render,500);
 setInterval(()=>{if(!ones.length||Date.now()-loadedAt>20000)history()},3000);
